@@ -312,7 +312,7 @@ if [[ "${worker_mode}" -eq 1 ]]; then
     echo "started: ${started_at}"
     echo "completed: ${completed_at}"
     if [[ "${backend}" == "agy" ]]; then
-      echo "model: gemini-3.5-flash"
+      echo "model: gemini-3.1-pro"
     else
       echo "model: ${model:-auto}"
     fi

@@ -9,7 +9,7 @@
 #   --print "<prompt>" --dangerously-skip-permissions   (yolo)
 #
 # agy has no --model / --output-format / --approval-mode / --skip-trust flags.
-#   - Model: pinned in ~/.gemini/antigravity-cli/settings.json (Gemini 3.5 Flash,
+#   - Model: pinned in ~/.gemini/antigravity-cli/settings.json (Gemini 3.1 Pro,
 #     auto-selected default). There is no per-call model override, so callers that
 #     ask for --fast/--deep/--model are served the 3.5 default on this backend.
 #   - JSON output: there is no native flag — structured callers must embed the
