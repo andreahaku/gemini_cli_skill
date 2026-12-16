@@ -267,7 +267,9 @@ if [[ ${#prompt} -ge 2000 ]] && command -v bun >/dev/null 2>&1 && [[ -f "${_cc_s
   # `printf X` sentinel preserves trailing newlines that $() would otherwise strip.
   _cc_out="$(printf '%s' "${prompt}" | bun "${_cc_script}" --skill gemini --guard 700000; printf X)"
   _cc_out="${_cc_out%X}"
-  [[ -n "${_cc_out//[[:space:]]/}" ]] && prompt="${_cc_out}"
+  # Regex test, not ${_cc_out//[[:space:]]/}: on macOS bash 3.2 that substitution is quadratic
+  # and spun at 100% CPU for minutes on a ~95 KB prompt (16/12/2026).
+  [[ "${_cc_out}" =~ [^[:space:]] ]] && prompt="${_cc_out}"
 fi
 
 # If the prompt exceeds the safe ARG_MAX threshold, route it via stdin instead
