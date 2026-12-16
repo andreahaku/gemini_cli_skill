@@ -8,28 +8,25 @@
 #   --print "<prompt>" -c               (continue most recent)
 #   --print "<prompt>" --dangerously-skip-permissions   (yolo)
 #
-# agy has no --model / --output-format / --approval-mode / --skip-trust flags.
-#   - Model: pinned in ~/.gemini/antigravity-cli/settings.json (Gemini 3.1 Pro,
-#     auto-selected default). There is no per-call model override, so callers that
-#     ask for --fast/--deep/--model are served the 3.5 default on this backend.
-#   - JSON output: there is no native flag — structured callers must embed the
-#     "respond with valid JSON only" instruction in the prompt (the caller scripts
-#     already do this). agy then prints clean JSON.
-#   - Approval: --print is single-shot non-interactive; yolo maps to
-#     --dangerously-skip-permissions.
+# agy 1.5 (16/12/2026): the model is chosen per call with --model <id from `agy models`>
+# (gemini-ask.sh resolves it, default gemini-4-neon-high). The prompt is attached to the
+# flag (--print=<text>): --print does not read stdin. Large prompts travel as a file
+# (see gemini-ask.sh). JSON output still comes from the prompt instruction.
+#   Approval: --print is single-shot non-interactive; yolo maps to
+#   --dangerously-skip-permissions.
 #
 # Behavior mirrors gemini-exec.sh: retry up to MAX_RETRIES on transient errors
 # with exponential backoff. Unlike gemini-exec there is no fallback model
-# (the 3.5 default is the only model agy serves on this plan).
+# (the model is chosen per call, see gemini-ask.sh).
 #
-# Large prompts: if the caller exports GEMINI_STDIN_FILE, it is fed to agy's
+# Large prompts (legacy path, no longer used by gemini-ask.sh on agy): if GEMINI_STDIN_FILE is set, it is fed to agy's
 # stdin via run_with_timeout. agy concatenates stdin + the `--print ""` arg,
 # same convention as gemini.
 
 AGY_MAX_RETRIES=3
 AGY_BACKOFF_BASE=3
 AGY_TRANSIENT_ERROR_REGEX='429|503|rate.?limit|RESOURCE_EXHAUSTED|UNAVAILABLE|quota|capacity|overloaded|temporarily.?unavailable|server.?is.?busy'
-AGY_DEFAULT_TIMEOUT=600
+AGY_DEFAULT_TIMEOUT=1200  # Neon high on a big review can pass 10 min (bench 16/12/2026)
 # Cosmetic log noise agy occasionally surfaces. Generation still succeeds; the
 # "not logged into Antigravity" line refers to the model-LIST polling endpoint,
 # not the auth used for generation (Google One OAuth, which is present).

@@ -23,15 +23,16 @@ Options:
   --model <model>              Specify model
   --yolo                       YOLO mode (auto-approve all)
   --plan                       Read-only (plan) mode
-  --fast                       Use Flash model for quick, low-latency responses
-  --deep                       Use Pro model with max reasoning for complex analysis
+  --fast                       Quick answers (agy: Gemini 4 Hydrogen High; gemini: 2.5 Flash)
+  --deep                       Max reasoning (agy: Gemini 4 Neon XHigh; gemini: Pro)
   --structured                 Request JSON-structured output for cross-model chaining
   --worker                     Worker mode: write output to scratchpad, structured by default
   --scratchpad <dir>           Scratchpad directory for worker mode output
   -h, --help                   Show this help
 
 Environment (used as defaults, CLI flags take precedence):
-  GEMINI_SKILL_MODEL           Default model (default: auto → Gemini 3.1 Pro)
+  GEMINI_SKILL_MODEL           Default model. agy: an id from `agy models`
+                               (default: gemini-4-neon-high). gemini: pro|flash|...
   GEMINI_SKILL_APPROVAL        Default approval policy
 
 You can also pipe a prompt on stdin.
@@ -154,11 +155,29 @@ fi
 [[ "${approval}" == "yolo" ]] && _sem_yolo=1
 
 # Build agy-native args from semantic intent (used only when backend=agy).
-# agy has no --model/--output-format/--approval-mode: model is the pinned 3.5
-# default, JSON comes from the prompt instruction, plan-mode is implicit in
-# single-shot --print. Only yolo and resume need translation.
+# agy 1.5 (16/12/2026) HAS --model (ids from `agy models`, effort inside the id,
+# e.g. gemini-4-neon-high). --effort is refused on neon/carbon, so it is never passed.
+# The prompt must be ATTACHED to the flag (--print=<text>): `--print "<text>"` followed
+# by other flags is rejected, and --print does not read stdin.
+# Default model: Gemini 4 Neon High (bench 16/12: strong on code, weak on code review).
+resolve_agy_model() {
+  case "${model}" in
+    "") echo "${GEMINI_AGY_MODEL:-gemini-4-neon-high}" ;;
+    gemini-4-*|claude-*|gemini-pro-orchestrator*) echo "${model}" ;;
+    gemini-2.5-flash|flash|flash-lite) echo "gemini-4-hydrogen-high" ;;
+    pro) echo "gemini-4-neon-xhigh" ;;
+    *) echo "[gemini-ask] model '${model}' unknown to agy, using gemini-4-neon-high" >&2
+       echo "gemini-4-neon-high" ;;
+  esac
+}
+
 build_agy_args() {
-  agy_args=(--print "${prompt_arg_for_p}")
+  agy_model="$(resolve_agy_model)"
+  agy_args=(--model "${agy_model}")
+  if [[ -n "${AGY_PROMPT_DIR:-}" ]]; then
+    agy_args+=(--add-dir "${AGY_PROMPT_DIR}")
+  fi
+  agy_args+=("--print=${prompt_arg_for_p}")
   if [[ "${_sem_yolo}" -eq 1 ]]; then
     agy_args+=(--dangerously-skip-permissions)
   fi
@@ -256,7 +275,15 @@ fi
 LARGE_PROMPT_THRESHOLD="${GEMINI_LARGE_PROMPT_THRESHOLD:-50000}"
 prompt_bytes=$(printf '%s' "${prompt}" | wc -c | tr -d ' ')
 prompt_arg_for_p="${prompt}"
-if (( prompt_bytes > LARGE_PROMPT_THRESHOLD )); then
+if (( prompt_bytes > LARGE_PROMPT_THRESHOLD )) && [[ "${backend}" == "agy" ]]; then
+  # agy --print does not read stdin, and Linux caps a single argument at 128 KB
+  # (MAX_ARG_STRLEN). The prompt goes to a file that agy reads with its own tools.
+  AGY_PROMPT_DIR="$(mktemp -d -t gemini-prompt.XXXXXX)"
+  printf '%s' "${prompt}" > "${AGY_PROMPT_DIR}/prompt.md"
+  trap 'rm -rf "${AGY_PROMPT_DIR}"' EXIT
+  prompt_arg_for_p="The complete task is in the file ${AGY_PROMPT_DIR}/prompt.md (${prompt_bytes} bytes). Read the WHOLE file, then do exactly what it asks. Answer inline in your reply; do not write files."
+  echo "[gemini-ask] prompt size ${prompt_bytes}B > threshold ${LARGE_PROMPT_THRESHOLD}B — passed to agy as a file" >&2
+elif (( prompt_bytes > LARGE_PROMPT_THRESHOLD )); then
   GEMINI_STDIN_FILE="$(mktemp -t gemini-prompt.XXXXXX)"
   printf '%s' "${prompt}" > "${GEMINI_STDIN_FILE}"
   trap 'rm -f "${GEMINI_STDIN_FILE}"' EXIT
@@ -312,7 +339,7 @@ if [[ "${worker_mode}" -eq 1 ]]; then
     echo "started: ${started_at}"
     echo "completed: ${completed_at}"
     if [[ "${backend}" == "agy" ]]; then
-      echo "model: gemini-3.1-pro"
+      echo "model: ${agy_model:-gemini-4-neon-high}"
     else
       echo "model: ${model:-auto}"
     fi

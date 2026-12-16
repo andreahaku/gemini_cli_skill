@@ -2,9 +2,11 @@
 name: gemini
 description: >
   Local Gemini for large-context analysis, multimodal reasoning, architecture
-  review. Runs on the Antigravity CLI (`agy`, Gemini 3.1 Pro) by default, with the
+  review. Runs on the Antigravity CLI (`agy`, Gemini 4 Neon High) by default, with the
   legacy `gemini` CLI as fallback. Use when user says /gemini, asks to consult Gemini,
-  or when Gemini's strengths (large context, grounded search) complement Claude's analysis.
+  or when Gemini's strengths (long feature chains, large context, grounded search,
+  multimodal) complement Claude's analysis. Also the third voice in a Duetto duet, for
+  specific tasks only. NOT a code reviewer or judge.
 user-invocable: true
 argument-hint: "<prompt or review request>"
 compatibility: Requires the Antigravity CLI (`agy`) or the legacy `gemini` CLI installed and authenticated.
@@ -20,12 +22,15 @@ The wrappers resolve a backend via the `GEMINI_BACKEND` env var (default `auto`)
 
 | `GEMINI_BACKEND` | Backend | Model | Notes |
 |---|---|---|---|
-| `auto` *(default)* | `agy` if installed, else `gemini` | Gemini 3.1 Pro (agy) | Prefer the modern CLI |
-| `agy` | Antigravity CLI (`agy`) | Gemini 3.1 Pro (pinned default, auto-selected) | Required after 18/6/2026 when the legacy CLI stops serving the Google One AI Pro plan |
+| `auto` *(default)* | `agy` if installed, else `gemini` | Gemini 4 Neon High (agy) | Prefer the modern CLI |
+| `agy` | Antigravity CLI (`agy` ≥ 1.5) | `--model` per call, default `gemini-4-neon-high` | Required after 18/6/2026 when the legacy CLI stops serving the Google One AI Pro plan |
 | `gemini` | Legacy Gemini CLI (`gemini`) | auto → 3.1 Pro, 2.5 fallback | Needed for `--list` (session listing) and very large prompts |
 
 Key differences on the **agy** backend (handled transparently by the wrappers):
-- No per-call model flag — `--fast`/`--deep`/`--model` all resolve to the pinned Gemini 3.1 Pro default (output shape unchanged).
+- Model per call (agy 1.5, 16/12/2026). The reasoning level is part of the id (`agy models` lists them); `--effort` is never passed because agy refuses it on Neon and Carbon. Default `gemini-4-neon-high`; `--fast` → `gemini-4-hydrogen-high`; `--deep` → `gemini-4-neon-xhigh`; `--model <id>` passes any agy id (`gemini-4-carbon-high`, ...).
+- The prompt is attached to the flag (`--print=<text>`): agy's `--print` does not read stdin. Prompts over 50 KB travel as a file that agy reads with its own tools.
+- agy is an agent: in print mode it CAN write files in the working directory if the prompt invites it. Always say "answer inline, do not write files" unless writing is the point.
+- Gemini 3.1 Pro is retired (agy warns and falls back). Requires the Google AI Pro plan for Neon and Carbon: the free Starter quota serves Hydrogen only.
 - JSON output comes from the prompt instruction (`--structured` still works, prints clean JSON).
 - `--plan` is implicit (single-shot `--print` is non-interactive); `--yolo` maps to `--dangerously-skip-permissions`.
 - `--resume latest` → `agy -c`; `--resume <id>` → `agy --conversation <id>`. Numeric session indices have no agy mapping.
@@ -95,11 +100,12 @@ bash "${CLAUDE_SKILL_DIR}/scripts/gemini-review.sh" --uncommitted --prompt "Focu
 
 ## Depth Control
 
-Choose the depth level based on task complexity. **On the agy backend these flags resolve to the pinned Gemini 3.1 Pro default** (no per-call model override); the depth distinction below applies to the legacy `gemini` backend:
+Choose the depth level based on task complexity (agy backend; the legacy `gemini` backend maps the same flags to 2.5 Flash / auto / Pro):
 
-- `--fast`: Uses `gemini-2.5-flash`. Best for quick lookups, simple questions, high-throughput tasks. Fast and lightweight.
-- *(default)*: Uses `auto` (Gemini 3.1 Pro on agy, 3.1 Pro on gemini). Good for most tasks.
-- `--deep`: Explicitly uses `pro` (Gemini 3.1 Pro on gemini). Best for complex architecture analysis, deep reasoning, security audits.
+- `--fast`: `gemini-4-hydrogen-high`. Quick lookups, simple questions, bulk work. Cheapest on the quota.
+- *(default)*: `gemini-4-neon-high`. The normal level for real work.
+- `--deep`: `gemini-4-neon-xhigh`. Hard problems where more reasoning is worth the quota.
+- Carbon (`--model gemini-4-carbon-high`) is NOT the default: on the 16/12 bench it scored like Neon and spent 2.7× the reasoning tokens.
 
 ```bash
 # Quick question
@@ -138,18 +144,34 @@ Output schema: `{ findings[], summary, model }` — each finding has `id`, `seve
 
 ## Multi-Agent Routing Guide
 
-Use this guide when deciding whether to delegate a task to Gemini, Codex, or both:
+Grounded on the bench of 16/12/2026 (`~/llm/ollama-bench`, `dev-bench`, `~/llm/break-bench`; effort high, same regime as Opus 5.5 and GPT-6 Sol on 23/9). Preliminary: one judge so far on the generalist tasks.
 
-| Task Type | Best Model | Depth | Why |
-|-----------|-----------|-------|-----|
-| Platform-specific (iOS/Android/BLE) | **Gemini** | --deep | Excellent at platform quirks, real-world edge cases, battery/lifecycle |
-| Large codebase analysis | **Gemini** | default | Largest context window, can process entire modules |
-| Code review (general) | **Both** in parallel | default | Different blind spots — merge findings |
-| Security audit | **Both** in parallel | --deep | Gemini finds integration risks, Codex finds logic flaws |
-| Architecture design | Codex first, **Gemini** validates | --deep | Gemini adds real-world platform considerations |
-| Logic/algorithm bugs | **Codex** first | --deep | Better at state machine reasoning |
-| Quick syntax/API question | **Gemini** | --fast | Flash model is very fast for simple lookups |
-| Multimodal analysis (images, video) | **Gemini** | default | Native multimodal capabilities |
+| Task Type | Use Gemini? | Why (bench) |
+|-----------|-------------|-------------|
+| Evolving a module through many requirements without breaking earlier ones | **Yes, Neon** | break-bench 24/24, best measured (Sol 23, Opus 5.5 19). Costs far more reasoning tokens |
+| Second, independent implementation of a hard function | **Yes, Neon** | dev-bench 98.3 (Opus 99.7, Sol 99.5): a real alternative to compare against |
+| Very large context (whole repo, long logs, big docs) | **Yes** | 1M context |
+| Multimodal (screenshots, video, mockups) | **Yes** | native multimodal |
+| Grounded search, platform quirks | **Yes** | |
+| Code review, triage of findings, bug hunting on a diff | **No** | T1 code review: Neon 60, Carbon 62 vs Opus 78, Sol 75. Neon's first P0 was the known overstated trap. Code panels stay Codex + Kimi (global CLAUDE.md) |
+| Judging between two outputs / LLM-judge | **No** | unreliable as judge (Gemini 3.1 kappa 0.629); not re-measured for Gemini 4 |
+
+## Using /gemini inside a Duetto duet
+
+Duetto pairs Claude Code and Codex. Gemini is NOT a member of the duet: either agent may consult it one-shot, for the "Yes" rows above only.
+
+**When.** One agent decides it needs Neon for one of: a long chain of changes to one module, an independent second implementation to compare, reading something too large for its own context, or images. Never to review the other agent's work, to settle a disagreement between the two agents, or to decide anything the human should decide.
+
+**How.**
+1. Say it first, in your answer to the other agent: what you are asking Neon and why. The other agent should not ask the same thing in parallel.
+2. Call it from the project folder, one-shot, asking for the result inline:
+   `bash ~/.claude/skills/gemini/scripts/gemini-ask.sh "<task>. Answer inline with code/diff; do not write files."`
+   (Codex: same command from its shell.)
+3. Neon does not edit files. The agent that asked applies what it keeps, inside the file ownership agreed on the board.
+4. Report back to the other agent with the source marked ("Neon proposes ..."). Neon's output counts as unverified until tests or the gate pass, like any other suggestion.
+5. If the pair agrees on a standing rule ("Neon writes the second implementation of X"), put it on the board.
+
+**Quota.** Neon runs on Andrea's Google AI Pro quota, shared by all Gemini 4 models: a 5-hour window, plus a weekly cap. On 16/12 heavy bench use emptied the window in about 50 minutes. A few consultations per duet, not a loop. On `RESOURCE_EXHAUSTED` / "quota reached", do not retry: continue without Neon and tell the other agent.
 
 ## Multi-Agent Collaboration
 
@@ -211,8 +233,9 @@ After receiving Gemini's response:
 
 ## Environment Variables
 
-- `GEMINI_BACKEND`: Backend selection — `auto` (default, prefer agy), `agy` (force Antigravity CLI / Gemini 3.1 Pro), or `gemini` (force legacy CLI). Use `gemini` when you specifically need 3.1 Pro depth or session listing.
-- `GEMINI_SKILL_MODEL`: Override the default model on the **gemini** backend (default: auto → Gemini 3.1 Pro). Use CLI aliases: `pro`, `flash`, `flash-lite`. Ignored on the agy backend (3.1 Pro is pinned).
+- `GEMINI_BACKEND`: Backend selection — `auto` (default, prefer agy), `agy` (force Antigravity CLI), or `gemini` (force legacy CLI, needed only for session listing).
+- `GEMINI_AGY_MODEL`: Default agy model when no flag is given (default `gemini-4-neon-high`).
+- `GEMINI_SKILL_MODEL`: Model override. On agy: an id from `agy models`, or `flash` / `pro` (mapped to Hydrogen High / Neon XHigh). On gemini: CLI aliases `pro`, `flash`, `flash-lite`.
 - `GEMINI_SKILL_APPROVAL`: Override the default approval policy.
 
 ## Worker Mode (for /coordinate and multi-agent orchestration)

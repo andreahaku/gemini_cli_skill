@@ -23,7 +23,7 @@ Options:
   --structured     Output JSON-structured findings for cross-model chaining
 
 Environment:
-  GEMINI_SKILL_MODEL     Optional model override (default: auto → Gemini 3.1 Pro)
+  GEMINI_SKILL_MODEL     Optional model override (agy default: gemini-4-neon-high)
   GEMINI_SKILL_APPROVAL  Optional approval policy override (defaults to 'plan' for reviews)
 EOF
 }
@@ -206,7 +206,15 @@ fi
 LARGE_PROMPT_THRESHOLD="${GEMINI_LARGE_PROMPT_THRESHOLD:-50000}"
 prompt_bytes=$(printf '%s' "${final_prompt}" | wc -c | tr -d ' ')
 prompt_arg_for_p="${final_prompt}"
-if (( prompt_bytes > LARGE_PROMPT_THRESHOLD )); then
+AGY_PROMPT_DIR=""
+if (( prompt_bytes > LARGE_PROMPT_THRESHOLD )) && [[ "${backend}" == "agy" ]]; then
+  # agy --print does not read stdin (agy 1.5, 16/12/2026): the prompt goes to a file.
+  AGY_PROMPT_DIR="$(mktemp -d -t gemini-review.XXXXXX)"
+  printf '%s' "${final_prompt}" > "${AGY_PROMPT_DIR}/prompt.md"
+  trap 'rm -rf "${AGY_PROMPT_DIR}"' EXIT
+  prompt_arg_for_p="The complete task is in the file ${AGY_PROMPT_DIR}/prompt.md (${prompt_bytes} bytes). Read the WHOLE file, then do exactly what it asks. Answer inline in your reply; do not write files."
+  echo "[gemini-review] prompt size ${prompt_bytes}B > threshold ${LARGE_PROMPT_THRESHOLD}B — passed to agy as a file" >&2
+elif (( prompt_bytes > LARGE_PROMPT_THRESHOLD )); then
   GEMINI_STDIN_FILE="$(mktemp -t gemini-review.XXXXXX)"
   printf '%s' "${final_prompt}" > "${GEMINI_STDIN_FILE}"
   trap 'rm -f "${GEMINI_STDIN_FILE}"' EXIT
@@ -220,7 +228,11 @@ fi
 # final_prompt, plan-mode is implicit in single-shot --print, and only yolo
 # needs translation (--dangerously-skip-permissions).
 if [[ "${backend}" == "agy" ]]; then
-  agy_args=(--print "${prompt_arg_for_p}")
+  # agy 1.5: model per call, prompt attached to the flag. Default Gemini 4 Neon High.
+  case "${model}" in gemini-4-*) agy_model="${model}" ;; *) agy_model="${GEMINI_AGY_MODEL:-gemini-4-neon-high}" ;; esac
+  agy_args=(--model "${agy_model}")
+  [[ -n "${AGY_PROMPT_DIR}" ]] && agy_args+=(--add-dir "${AGY_PROMPT_DIR}")
+  agy_args+=("--print=${prompt_arg_for_p}")
   if [[ "${approval_mode}" == "yolo" ]]; then
     agy_args+=(--dangerously-skip-permissions)
   fi

@@ -3,8 +3,8 @@
 # Source this file, then call: resolve_backend
 #
 # The /gemini skill can run on two backends:
-#   - agy     : Antigravity CLI (`agy`). Serves Gemini 3.1 Pro (default model,
-#               auto-selected). Required path after 18/6/2026 when the legacy
+#   - agy     : Antigravity CLI (`agy`). Serves Gemini 4 Neon/Carbon/Hydrogen via --model (default gemini-4-neon-high,
+#               set in gemini-ask.sh). Required path after 18/6/2026 when the legacy
 #               `gemini` CLI stops serving the Google One AI Pro plan.
 #   - gemini  : Legacy Gemini CLI (`gemini`). Serves Gemini 3.1/2.5. Still used
 #               for session listing and as a large-prompt fallback.
